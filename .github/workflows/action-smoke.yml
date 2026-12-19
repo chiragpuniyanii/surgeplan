@@ -1,0 +1,55 @@
+name: Composite action smoke tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: pass
+        uses: ./
+        with:
+          target: examples/target.json
+          baseline: examples/baseline.json
+          cpu-budget: 1450m
+          namespace-budgets: demo:1450m:1Gi
+      - id: blocked
+        uses: ./
+        continue-on-error: true
+        with:
+          target: examples/target.json
+          baseline: examples/baseline.json
+          cpu-budget: 2
+          namespace-budgets: demo:1400m:1Gi
+      - id: invalid
+        uses: ./
+        continue-on-error: true
+        with:
+          target: examples/target.json
+          namespace-budgets: missing:1450m:1Gi
+      - name: Verify actual results and outputs
+        shell: bash
+        env:
+          PASS_CODE: ${{ steps.pass.outputs.exit-code }}
+          PASS_REPORT: ${{ steps.pass.outputs.report-json }}
+          BLOCKED_OUTCOME: ${{ steps.blocked.outcome }}
+          BLOCKED_CODE: ${{ steps.blocked.outputs.exit-code }}
+          BLOCKED_REPORT: ${{ steps.blocked.outputs.report-json }}
+          INVALID_OUTCOME: ${{ steps.invalid.outcome }}
+          INVALID_CODE: ${{ steps.invalid.outputs.exit-code }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          env = os.environ
+          assert env["PASS_CODE"] == "0"
+          assert json.loads(env["PASS_REPORT"])["total_peak_requests"]["cpu_m"] == 1450
+          assert env["BLOCKED_OUTCOME"] == "failure"
+          assert env["BLOCKED_CODE"] == "2"
+          assert json.loads(env["BLOCKED_REPORT"])["violations"] == [
+              "demo: cpu peak 1450m exceeds budget 1400m"
+          ]
+          assert env["INVALID_OUTCOME"] == "failure"
+          assert env["INVALID_CODE"] == "1"
+          PY
