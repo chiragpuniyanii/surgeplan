@@ -1,0 +1,88 @@
+name: SurgePlan rollout budget
+description: Check Kubernetes Deployment rollout request budgets from rendered JSON
+branding:
+  icon: shield
+  color: blue
+inputs:
+  target:
+    description: Path to target manifest JSON relative to the caller workspace
+    required: true
+  baseline:
+    description: Optional path to prior manifest JSON relative to the caller workspace
+    required: false
+    default: ''
+  cpu-budget:
+    description: Aggregate CPU ceiling such as 1450m
+    required: false
+    default: ''
+  memory-budget:
+    description: Aggregate memory ceiling such as 1Gi
+    required: false
+    default: ''
+  namespace-budgets:
+    description: One NAMESPACE:CPU:MEMORY ceiling per line
+    required: false
+    default: ''
+  strict-requests:
+    description: Fail when a modeled container is missing resource request and limit data
+    required: false
+    default: 'true'
+outputs:
+  exit-code:
+    description: 0 for pass, 1 for input error, 2 for budget or strict request violation
+    value: ${{ steps.check.outputs.exit-code }}
+  report-json:
+    description: Compact JSON report (empty on invalid input)
+    value: ${{ steps.check.outputs.report-json }}
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        SURGE_TARGET: ${{ inputs.target }}
+        SURGE_BASELINE: ${{ inputs.baseline }}
+        SURGE_CPU: ${{ inputs.cpu-budget }}
+        SURGE_MEMORY: ${{ inputs.memory-budget }}
+        SURGE_NAMESPACE_BUDGETS: ${{ inputs.namespace-budgets }}
+        SURGE_STRICT: ${{ inputs.strict-requests }}
+      run: |
+        if [[ -z "$SURGE_TARGET" || "$SURGE_TARGET" == "-" || "$SURGE_BASELINE" == "-" ]]; then
+          printf 'exit-code=1\nreport-json=\n' >> "$GITHUB_OUTPUT"
+          echo 'SurgePlan requires a target file path; stdin is not supported in this Action.' >&2
+          exit 1
+        fi
+        args=(--format=json)
+        if [[ -n "$SURGE_BASELINE" ]]; then args+=("--baseline=$SURGE_BASELINE"); fi
+        if [[ -n "$SURGE_CPU" ]]; then args+=("--cpu-budget=$SURGE_CPU"); fi
+        if [[ -n "$SURGE_MEMORY" ]]; then args+=("--memory-budget=$SURGE_MEMORY"); fi
+        case "$SURGE_STRICT" in
+          true) args+=(--strict-requests) ;;
+          false) ;;
+          *) printf 'exit-code=1\nreport-json=\n' >> "$GITHUB_OUTPUT"
+             echo 'strict-requests must be true or false.' >&2
+             exit 1 ;;
+        esac
+        while IFS= read -r budget; do
+          budget=${budget%$'\r'}
+          if [[ -n "$budget" ]]; then args+=("--namespace-budget=$budget"); fi
+        done <<< "$SURGE_NAMESPACE_BUDGETS"
+        report_file=$(mktemp)
+        trap 'rm -f -- "$report_file"' EXIT
+        code=0
+        python3 "$GITHUB_ACTION_PATH/surgeplan.py" "${args[@]}" -- "$SURGE_TARGET" > "$report_file" || code=$?
+        if [[ "$code" == 0 || "$code" == 2 ]]; then
+          if report=$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1], encoding="utf-8")), separators=(",", ":")))' "$report_file"); then
+            printf 'SurgePlan report: %s\n' "$report"
+          else
+            echo 'SurgePlan did not produce a valid JSON report.' >&2
+            code=1
+            report=
+          fi
+        else
+          code=1
+          report=
+        fi
+        printf 'exit-code=%s\nreport-json=%s\n' "$code" "$report" >> "$GITHUB_OUTPUT"
+        exit "$code"

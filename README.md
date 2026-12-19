@@ -22,6 +22,30 @@ Use repeatable `--namespace-budget NAMESPACE:CPU:MEMORY` to apply a budget to ea
 
     python3 surgeplan.py examples/target.json --baseline examples/baseline.json --namespace-budget demo:1450m:1Gi --strict-requests
 
+
+## Use in GitHub Actions
+
+Check out the caller repository first. The action runs offline against that workspace, requires Bash and Python 3.10+, and doesn't deploy anything.
+
+```yaml
+- uses: actions/checkout@v4
+- uses: actions/setup-python@v5
+  with:
+    python-version: '3.13'
+- name: Check rollout requests
+  id: surgeplan
+  uses: chiragpuniyanii/surgeplan@main
+  with:
+    target: manifests/target.json
+    baseline: manifests/baseline.json
+    cpu-budget: 3
+    namespace-budgets: |
+      checkout:1500m:2Gi
+      payments:1200m:1Gi
+```
+
+Use a full commit SHA instead of `main` in production. The target is required; the baseline and budgets are optional. The Action defaults to strict resource requests. Set `strict-requests: 'false'` only if the missing-resource warnings are acceptable for your environment. The outputs are `exit-code` (0 pass, 1 input error, 2 gate failed) and `report-json` (compact JSON on pass or policy failure). Use `if: always()` on a later reporting step if it must run after failure. The job fails by default when any supplied limit is exceeded or an input is invalid. The report may include deployment names; do not use sensitive manifests in public jobs. 
+
 ## Model and limits
 
 - Reports steady projected and peak CPU/memory requests per Deployment, with a sum that assumes all selected rollouts peak concurrently. CPU is in millicores; memory is in bytes.
