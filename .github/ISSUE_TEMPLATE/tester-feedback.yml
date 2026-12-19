@@ -1,0 +1,42 @@
+name: SurgePlan tester feedback
+description: Report a reproducible issue or missing rollout pattern.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Try the five-minute lab in docs/tester-guide.md. Never share credentials, production manifests, or private data.
+  - type: dropdown
+    id: category
+    attributes:
+      label: What are you reporting?
+      options:
+        - Setup problem
+        - Unexpected result
+        - Confusing documentation or output
+        - Missing rollout pattern
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS and Python version
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you try?
+      description: Include the command and a minimal synthetic input if needed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include a redacted result or explain what was unclear.
+    validations:
+      required: true
