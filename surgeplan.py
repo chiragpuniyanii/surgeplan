@@ -195,6 +195,7 @@ def analyze(target, baseline):
     warnings = []
     entries = []
     totals = Request()
+    namespace_totals: dict[str, Request] = {}
     for key in sorted(target):
         new = target[key]
         old = baseline.get(key) if baseline is not None else new
@@ -221,11 +222,15 @@ def analyze(target, baseline):
             notes += [f"baseline/{msg}" for msg in old.missing]
         warnings.extend(f"{key}: {msg}" for msg in notes)
         totals += peak
+        namespace = key.split("/", 1)[0]
+        namespace_totals[namespace] = namespace_totals.get(namespace, Request()) + peak
         entries.append({"deployment": key, "strategy": new.strategy, "replicas": new.replicas,
                         "max_surge": new.surge, "peak_requests": asdict(peak),
                         "steady_requests": asdict(new.pod * new.replicas)})
     return {"schema_version": 1, "mode": "comparison" if baseline is not None else "steady-template",
-            "deployments": entries, "total_peak_requests": asdict(totals), "warnings": warnings}
+            "deployments": entries, "total_peak_requests": asdict(totals),
+            "namespace_peak_requests": {name: asdict(val) for name, val in sorted(namespace_totals.items())},
+            "warnings": warnings}
 
 
 def read_json(path):
@@ -246,6 +251,9 @@ def main(argv=None):
     parser.add_argument("--baseline", help="previous manifest JSON")
     parser.add_argument("--cpu-budget", help="aggregate CPU request ceiling, e.g. 2500m")
     parser.add_argument("--memory-budget", help="aggregate memory request ceiling, e.g. 4Gi")
+    parser.add_argument("--namespace-budget", action="append", default=[],
+                        metavar="NAMESPACE:CPU:MEMORY",
+                        help="repeatable per-namespace ceiling; use - for an unchecked resource")
     parser.add_argument("--strict-requests", action="store_true",
                         help="fail if any modeled container lacks a CPU or memory request/limit")
     parser.add_argument("--format", choices=("text", "json"), default="text")
@@ -265,6 +273,24 @@ def main(argv=None):
             if option is not None and value > quantity(option, resource) * scale:
                 unit = "m" if resource == "cpu" else "B"
                 violations.append(f"{resource} peak {value}{unit} exceeds budget {option}")
+        seen = set()
+        scopes = result["namespace_peak_requests"]
+        for budget in args.namespace_budget:
+            parts = budget.split(":")
+            if len(parts) != 3 or not parts[0] or parts[1:] == ["-", "-"]:
+                raise InputError("namespace budget must be NAMESPACE:CPU:MEMORY; at least one ceiling required")
+            ns, cpu, memory = parts
+            if ns not in scopes:
+                raise InputError(f"namespace budget does not match a target Deployment: {ns!r}")
+            if ns in seen:
+                raise InputError(f"duplicate namespace budget: {ns!r}")
+            seen.add(ns)
+            for resource, field, limit, scale, units in (
+                ("cpu", "cpu_m", cpu, 1000, "m"),
+                ("memory", "memory_b", memory, 1, "B"),
+            ):
+                if limit != "-" and scopes[ns][field] > quantity(limit, resource) * scale:
+                    violations.append(f"{ns}: {resource} peak {scopes[ns][field]}{units} exceeds budget {limit}")
         if args.strict_requests and result["warnings"]:
             violations.append("strict requests: at least one container has missing resource data")
         result["violations"] = violations
@@ -275,6 +301,8 @@ def main(argv=None):
                 peak = row["peak_requests"]
                 print(f"{row['deployment']}: {row['replicas']} replicas + {row['max_surge']} surge | "
                       f"peak {peak['cpu_m']}m CPU, {peak['memory_b']} B memory")
+            for ns, peak in result["namespace_peak_requests"].items():
+                print(f"Namespace {ns}: {peak['cpu_m']}m CPU, {peak['memory_b']} B memory")
             print(f"Total estimated peak: {total['cpu_m']}m CPU, {total['memory_b']} B memory")
             for note in result["warnings"]:
                 print(f"WARNING: {note}", file=sys.stderr)

@@ -96,6 +96,27 @@ class CLITests(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("1450m", json.loads(r.stdout)["violations"][0])
 
+    def test_namespaced_budget_and_report(self):
+        one = json.loads((ROOT / "examples/target.json").read_text())
+        other = json.loads(json.dumps(one))
+        other["metadata"]["namespace"] = "sandbox"
+        r = self.run_cli("-", "--namespace-budget", "demo:1500m:1Gi",
+                         "--namespace-budget", "sandbox:1600m:-", "--format", "json",
+                         input=json.dumps([one, other]))
+        self.assertEqual(r.returncode, 2, r.stderr)
+        payload = json.loads(r.stdout)
+        self.assertEqual(payload["namespace_peak_requests"]["demo"]["cpu_m"], 1600)
+        self.assertEqual(payload["namespace_peak_requests"]["sandbox"]["cpu_m"], 1600)
+        self.assertEqual(payload["total_peak_requests"]["cpu_m"], 3200)
+        self.assertEqual(payload["violations"], ["demo: cpu peak 1600m exceeds budget 1500m"])
+
+    def test_invalid_namespace_budgets_fail_closed(self):
+        for args in (["absent:1:1Gi"], ["demo:-:-"], ["demo:2:1Gi", "demo:2:1Gi"],
+                     ["demo:invalid:-"]):
+            inputs = [x for b in args for x in ("--namespace-budget", b)]
+            r = self.run_cli("examples/target.json", *inputs)
+            self.assertEqual(r.returncode, 1, r.stderr)
+
     def test_stdin_and_error_exit(self):
         self.assertEqual(self.run_cli("-", input="{no").returncode, 1)
         self.assertEqual(self.run_cli("-", input=(ROOT / "examples/target.json").read_text())

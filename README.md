@@ -5,6 +5,8 @@ SurgePlan estimates the temporary overlap from old and new Deployment pods befor
 
 ## Quick start
 
+New to the project? Try the [five-minute tester lab](docs/tester-guide.md).
+
 Requires Python 3.10 or newer. No runtime dependencies.
 
     python3 surgeplan.py examples/target.json --baseline examples/baseline.json --strict-requests
@@ -13,6 +15,12 @@ Requires Python 3.10 or newer. No runtime dependencies.
 The first command estimates **1450m CPU and 832 MiB memory** for a three-replica Deployment with one surge pod. The second exits **2** because **1450m** exceeds the **1400m** budget. CPU and memory are maximized separately: different mixes of old and new pods can produce the two peaks.
 
 Inputs accept an `apps/v1` Deployment, a Kubernetes JSON List, or a JSON array. Supply the rendered pre-change manifest to `--baseline`. Without it, the old and new requests are assumed equal. Use `-` as the target to read JSON from stdin. Run it on rendered JSON, not Helm templates or YAML.
+
+## Namespace budgets
+
+Use repeatable `--namespace-budget NAMESPACE:CPU:MEMORY` to apply a budget to each team or environment separately. Use `-` to skip one resource. These limits can coexist with the aggregate CPU and memory ceilings. An unknown or duplicated namespace is an input error, not a silently skipped policy. Namespace totals are included in JSON under `namespace_peak_requests`.
+
+    python3 surgeplan.py examples/target.json --baseline examples/baseline.json --namespace-budget demo:1450m:1Gi --strict-requests
 
 ## Model and limits
 
